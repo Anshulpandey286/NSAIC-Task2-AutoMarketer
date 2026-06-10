@@ -16,7 +16,7 @@ else:
     model = None
     print("[Warning] GEMINI_API_KEY not found in environment. Using rule-based fallback.")
 
-def generate_fallback_campaign(title, domain, content, platform=None, objective=None):
+def generate_fallback_campaign(title: str, domain: str, content: str, platform: str = None, objective: str = None) -> dict:
     """
     Rule-based campaign generator when Gemini API is unavailable.
     """
@@ -91,7 +91,7 @@ def generate_fallback_campaign(title, domain, content, platform=None, objective=
         "theme_colors": theme_colors
     }
 
-def generate_campaign_data(scraped_data, platform=None, objective=None):
+def generate_campaign_data(scraped_data: dict, platform: str = None, objective: str = None) -> dict:
     """
     Analyze brand tone, synthesize a platform-specific marketing caption + CTA, 
     and translate it into an image generation prompt.
@@ -191,3 +191,67 @@ Return raw JSON only, fitting this schema:
             
     print("[Error] All Gemini API attempts failed. Falling back to rule-based generation.")
     return generate_fallback_campaign(title, domain, content, platform, objective)
+
+def refine_caption_with_llm(campaign_metadata: dict, user_instruction: str) -> dict:
+    """
+    Refine the campaign copy/caption using the Gemini LLM based on specific user instructions.
+    """
+    title = campaign_metadata.get("title", "Modern Brand")
+    domain = campaign_metadata.get("domain", "website")
+    current_caption = campaign_metadata.get("caption", "")
+    current_tone = campaign_metadata.get("tone", "General")
+    
+    if not model or not api_key:
+        print("[Info] Gemini API not configured for refinement. Using rule-based text adjustment.")
+        refined_caption = f"{current_caption}\n\n[Refined fallback instruction: {user_instruction}]"
+        return {
+            "tone": f"{current_tone} (Refined Local)",
+            "caption": refined_caption
+        }
+        
+    prompt = f"""
+You are an elite digital marketing specialist and copywriter.
+You previously generated a marketing campaign with the following details:
+- Title: {title}
+- Domain: {domain}
+- Current Caption: {current_caption}
+- Current Brand Tone: {current_tone}
+
+The user has requested a refinement to this caption with the following feedback:
+"{user_instruction}"
+
+Please adjust the caption accordingly. Keep in mind the platform constraints from the original post (if any). If they ask to make it shorter, comply. If they ask to translate it, translate it. If they ask for emojis, add emojis.
+
+Generate a structured JSON output with the following keys:
+1. "tone": Briefly describe the brand's updated tone (e.g. "Sleek & Professional" or "Excited, Friendly, Spanish Translation").
+2. "caption": The refined marketing caption.
+
+Return raw JSON only, fitting this schema:
+{{
+  "tone": "string",
+  "caption": "string"
+}}
+"""
+
+    for attempt in range(3):
+        try:
+            response = model.generate_content(
+                prompt,
+                generation_config={
+                    "response_mime_type": "application/json",
+                    "temperature": 0.7
+                }
+            )
+            data = json.loads(response.text)
+            return {
+                "tone": data.get("tone", current_tone),
+                "caption": data.get("caption", current_caption).strip()
+            }
+        except Exception as e:
+            print(f"[Warning] Gemini API refinement attempt {attempt + 1} failed: {e}")
+            time.sleep(2 ** attempt)
+            
+    return {
+        "tone": f"{current_tone} (Refined Fallback)",
+        "caption": f"{current_caption}\n\nNote: Refinement API timed out. User requested: {user_instruction}"
+    }

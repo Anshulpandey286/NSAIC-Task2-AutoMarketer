@@ -22,7 +22,7 @@ def clean_url(url):
         url = "https://" + url
     return url
 
-def extract_fallback_info(url):
+def extract_fallback_info(url: str) -> dict:
     """
     Generate heuristic fallback title and content from the URL
     if requests are completely blocked or offline.
@@ -56,17 +56,19 @@ def extract_fallback_info(url):
             "title": title,
             "content": content,
             "source": "fallback_url_heuristics",
-            "domain": domain
+            "domain": domain,
+            "logo_url": ""
         }
     except Exception:
         return {
             "title": "Marketing Campaign",
             "content": "Professional brand campaign featuring premium services, innovative solutions, and top-tier product offerings.",
             "source": "fallback_default",
-            "domain": "brand"
+            "domain": "brand",
+            "logo_url": ""
         }
 
-def scrape_website(url):
+def scrape_website(url: str) -> dict:
     """
     Scrape a website with retry, multiple user agents, metadata extraction,
     and a robust fallback strategy to ensure zero crashes.
@@ -103,15 +105,25 @@ def scrape_website(url):
             # Extract Meta description / OG description (often highly curated marketing summaries!)
             meta_desc = ""
             og_desc = ""
+            logo_url = ""
             meta_tags = soup.find_all("meta")
             for tag in meta_tags:
                 attrs = tag.attrs
-                if "name" in attrs and attrs["name"].lower() == "description":
+                name_attr = attrs.get("name", "").lower()
+                prop_attr = attrs.get("property", "").lower()
+                
+                if name_attr == "description":
                     meta_desc = attrs.get("content", "").strip()
-                elif "property" in attrs and attrs["property"].lower() == "og:description":
+                elif prop_attr == "og:description" or name_attr == "og:description":
                     og_desc = attrs.get("content", "").strip()
-                elif "name" in attrs and attrs["name"].lower() == "og:description":
-                    og_desc = attrs.get("content", "").strip()
+                elif prop_attr in ["og:image", "twitter:image"] or name_attr in ["og:image", "twitter:image"]:
+                    logo_url = attrs.get("content", "").strip()
+            
+            # If no og:image found, check shortcut icon / favicon
+            if not logo_url:
+                icon_tag = soup.find("link", rel=lambda x: x and "icon" in x.lower())
+                if icon_tag and icon_tag.get("href"):
+                    logo_url = urllib.parse.urljoin(url, icon_tag.get("href"))
             
             # Decompose boilerplate scripts and styles
             for tag in soup(["script", "style", "noscript", "iframe", "footer", "header", "nav"]):
@@ -165,7 +177,8 @@ def scrape_website(url):
                 "title": title or "Marketing Campaign",
                 "content": final_content[:4000],
                 "source": "scraped_live",
-                "domain": parsed_url.netloc.replace("www.", "")
+                "domain": parsed_url.netloc.replace("www.", ""),
+                "logo_url": logo_url
             }
             
         except (requests.exceptions.RequestException, ValueError, Exception) as e:
